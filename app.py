@@ -2,7 +2,7 @@ import os
 import logging
 import urllib.parse
 from datetime import datetime
-from flask import Flask, Blueprint, render_template, request, redirect, url_for, session, abort, g, flash
+from flask import Flask, Blueprint, render_template, request, redirect, url_for, session, flash
 from models import db, User
 from routes.dashboard import dashboard_bp
 from routes.accounts import accounts_bp

@@ -13,7 +13,6 @@ When no recent data is available the page shows an honest
 """
 import logging
 from flask import Blueprint, render_template, request, jsonify, session
-from models import PromoDeal
 from services.scrapers import (get_recent_deals, scrape_all_markets,
                                CATALOG_URLS, get_last_scraped_per_market)
 from services.scheduler import is_running
@@ -22,12 +21,36 @@ logger = logging.getLogger(__name__)
 
 discounts_bp = Blueprint('discounts', __name__)
 
+# Bounds for the "recent deals" window so a malformed ?hours param can't
+# produce a 500 or an absurd query.
+_MIN_HOURS = 1
+_MAX_HOURS = 24 * 30  # 30 days
+
+
+def _safe_int(value, default, lo=0, hi=None):
+    """Parse an int query param defensively; clamp to [lo, hi] when given."""
+    try:
+        v = int(value)
+    except (TypeError, ValueError):
+        return default
+    if lo is not None and v < lo:
+        return lo
+    if hi is not None and v > hi:
+        return hi
+    return v
+
 
 @discounts_bp.route('/discounts')
 def discounts():
     market = request.args.get('market')
     search = request.args.get('search', '').strip().lower()
-    hours = int(request.args.get('hours', 168))
+    hours = _safe_int(request.args.get('hours', 168), 168, _MIN_HOURS, _MAX_HOURS)
+
+    # Validate the market filter against the configured catalog keys so an
+    # unknown value (typo / stale link) is treated as "no filter" instead of
+    # silently returning nothing.
+    if market and market.upper() not in CATALOG_URLS:
+        market = None
 
     # Real scraped data only — mock offers are intentionally NOT injected.
     deals = get_recent_deals(market=market, hours=hours, limit=500)
@@ -40,9 +63,11 @@ def discounts():
     markets = list(CATALOG_URLS.keys())
     last_scraped = get_last_scraped_per_market()
     return render_template('discounts.html', deals=deals, markets=markets,
-                           active_market=market or '', search=search,
+                           active_market=(market or '').upper(), search=search,
                            is_scraping=is_running(),
-                           last_scraped=last_scraped)
+                           last_scraped=last_scraped,
+                           hours=hours)
+
 
 
 def _deal_to_dict(d):
@@ -63,7 +88,9 @@ def api_discounts():
         return jsonify(error='authentication required'), 401
     market = request.args.get('market')
     search = request.args.get('search', '').strip().lower()
-    hours = int(request.args.get('hours', 168))
+    hours = _safe_int(request.args.get('hours', 168), 168, _MIN_HOURS, _MAX_HOURS)
+    if market and market.upper() not in CATALOG_URLS:
+        market = None
 
     # Real data only — an empty catalogue returns an empty JSON list.
     deals = get_recent_deals(market=market, hours=hours, limit=500)

@@ -8,9 +8,12 @@
         {% if is_scraping %}
         <span class="text-xs text-green-400 px-3 py-1 rounded bg-green-900/40">Arka plan tarama aktif</span>
         {% endif %}
-        <button onclick="refreshDeals()" class="text-xs px-3 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white transition">Yenile</button>
+        <button id="refresh-btn" onclick="refreshDeals(event)" class="text-xs px-3 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white transition">Yenile</button>
     </div>
 </div>
+<p id="refresh-hint" class="hidden text-xs text-gray-400 mt-2">
+    Marketlerin kataloğu taranıyor (bu işlem 20–60 saniye sürebilir). Lütfen bekleyin…
+</p>
 
 <form method="GET" action="{{ url_for('discounts.discounts') }}" class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
     <select name="market" class="p-2 bg-gray-700 rounded text-white">
@@ -21,18 +24,9 @@
     </select>
     <input type="text" name="search" value="{{ search }}" placeholder="Ürün veya market ara…"
            class="p-2 bg-gray-700 rounded text-white placeholder-gray-400">
-    <button type="submit" class="col-span-2 md:col-span-1 p-2 bg-green-600 rounded text-white">Filtrele</button>
-    {% if active_market or search %}<a href="{{ url_for('discounts.discounts') }}" class="p-2 bg-gray-700 rounded text-white text-center">Temizle</a>{% endif %}
+    <button type="submit" class="col-span-2 md:col-span-1 p-2 bg-green-600 hover:bg-green-700 rounded text-white transition">Filtrele</button>
+    {% if active_market or search %}<a href="{{ url_for('discounts.discounts') }}" class="p-2 bg-gray-700 hover:bg-gray-600 rounded text-white text-center transition">Temizle</a>{% endif %}
 </form>
-
-<div class="flex gap-2 mb-6 flex-wrap">
-    <a href="{{ url_for('discounts.discounts') }}"
-       class="px-3 py-1 rounded text-sm {{ 'bg-green-600 text-white' if not active_market else 'bg-gray-700 text-gray-300 hover:bg-gray-600' }}">Tümü</a>
-    {% for m in markets %}
-    <a href="{{ url_for('discounts.discounts', market=m) }}"
-       class="px-3 py-1 rounded text-sm {{ 'bg-green-600 text-white' if active_market == m else 'bg-gray-700 text-gray-300 hover:bg-gray-600' }}">{{ m }}</a>
-    {% endfor %}
-</div>
 
 {% if deals %}
 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -67,16 +61,21 @@
         </span>
         {% endfor %}
     </p>
-    <button onclick="refreshDeals()" class="px-4 py-2 rounded bg-blue-600 hover:bg-blue-700 text-white text-sm transition">
+    <button onclick="refreshDeals(event)" class="px-4 py-2 rounded bg-blue-600 hover:bg-blue-700 text-white text-sm transition">
         Yenile &amp; Tekrar Dene
     </button>
 </div>
 {% endif %}
 
 <script>
-function refreshDeals(){
-    const btn = event.target;
+function refreshDeals(evt){
+    var btn = (evt && evt.target) ? evt.target : document.getElementById('refresh-btn');
     if (btn) { btn.disabled = true; btn.textContent = 'Yenileniyor…'; }
+    if (window._refreshTimer) { clearTimeout(window._refreshTimer); }
+    window._refreshTimer = setTimeout(function(){
+        var hint = document.getElementById('refresh-hint');
+        if (hint) { hint.classList.remove('hidden'); }
+    }, 12000);
     fetch('/api/discounts/refresh', {method:'POST', credentials:'same-origin'})
      .then(r=>r.json().then(d=>({status:r.status, d})))
      .then(({status, d})=>{

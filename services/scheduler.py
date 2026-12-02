@@ -13,7 +13,6 @@ service stays stateless.  In dev, start both processes side-by-side.
 The default schedule is every 6 hours; override via FPU_SCRAPER_INTERVAL_HOURS.
 """
 import logging
-import os
 from typing import Optional
 
 try:

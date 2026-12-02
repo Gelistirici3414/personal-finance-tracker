@@ -178,3 +178,33 @@ def test_api_discounts_requires_login(client):
     fresh = client.application.test_client()
     r = fresh.get('/api/discounts')
     assert r.status_code == 401
+
+
+def test_discounts_page_safe_hours_and_unknown_market(client, app, user):
+    """Malformed ?hours=abc and an unknown ?market must not 500; they fall
+    back to sane defaults (page still renders, 200)."""
+    r = client.get('/discounts?hours=notanumber')
+    assert r.status_code == 200, r.get_data(as_text=True)[:200]
+    r2 = client.get('/discounts?market=NOT_A_MARKET')
+    assert r2.status_code == 200
+    # Unknown market is treated as "no filter", never an error.
+    assert 'Anlık indirim verisi alınamadı' in r2.get_data(as_text=True) \
+        or 'İndirimler' in r2.get_data(as_text=True)
+
+
+def test_api_discounts_safe_hours_and_unknown_market(client, app, user):
+    """The JSON API also tolerates malformed hours / unknown market."""
+    r = client.get('/api/discounts?hours=abc&market=NOPE')
+    assert r.status_code == 200
+    assert r.get_json() == []
+
+
+def test_discounts_refresh_ok_status_when_deals_returned(client, app, user):
+    """When the scraper returns real deals, refresh reports status 'ok'."""
+    with patch('routes.discounts.scrape_all_markets',
+               return_value={'BIM': 10, 'A101': 2, 'SOK': 0, 'MIGROS': 0}):
+        r = client.post('/api/discounts/refresh')
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body['status'] == 'ok'
+    assert body['scraped']['BIM'] == 10

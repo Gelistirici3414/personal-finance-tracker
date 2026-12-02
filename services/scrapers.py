@@ -43,7 +43,7 @@ except Exception:  # pragma: no cover - dependencies missing
     BeautifulSoup = None
     _HTTP_OK = False
 
-from models import db, PromoDeal, save_promo_deals
+from models import PromoDeal, save_promo_deals
 from services.ocr import extract_discount, _to_float
 
 logger = logging.getLogger(__name__)

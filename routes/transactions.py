@@ -1,9 +1,8 @@
-import os
 import csv
 import io
 import re
 from datetime import datetime
-from flask import Blueprint, render_template, request, redirect, url_for, flash, Response, send_file, session
+from flask import Blueprint, render_template, request, redirect, url_for, flash, Response, session
 from werkzeug.utils import secure_filename
 from models import db, Account, Transaction
 

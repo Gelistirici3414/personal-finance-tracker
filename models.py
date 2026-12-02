@@ -112,7 +112,6 @@ def save_promo_deals(deals, session=None):
     Returns a list of created PromoDeal instances; rolls back the whole
     transaction on any DB error so the catalogue stays consistent.
     """
-    from contextlib import contextmanager
     target_session = session or db.session
     try:
         created = []

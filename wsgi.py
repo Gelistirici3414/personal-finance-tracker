@@ -14,7 +14,6 @@ Run locally:
 On Render / Railway / any Docker container:
     The Procfile uses `web: gunicorn wsgi:app -w 2 -b 0.0.0.0:$PORT`
 """
-import os
 from dotenv import load_dotenv
 
 load_dotenv()  # loads .env if present
