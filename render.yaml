@@ -8,7 +8,7 @@
 #     plan: starter
 #     runtime: python
 #     buildCommand: pip install -r requirements.txt
-#     startCommand: gunicorn wsgi:app -w 2 -b 0.0.0.0:$PORT
+#     startCommand: gunicorn wsgi:app -w 2 -b 0.0.0.0:$PORT --timeout 90 --graceful-timeout 30
 #     envVars:
 #       - key: FPU_SECRET_KEY
 #         value: "set-a-strong-secret-in-the-Render-dashboard"

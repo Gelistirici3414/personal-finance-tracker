@@ -126,15 +126,28 @@ def test_api_discounts_returns_empty_list_when_no_data(client, app, user):
 
 
 def test_api_discounts_refresh_unavailable_status(client, app, user):
-    """Refresh that scrapes 0 fresh deals returns status 'unavailable' with
-    a Turkish warning message — never fake data."""
-    with patch('routes.discounts.scrape_all_markets', return_value={}):
-        r = client.post('/api/discounts/refresh')
-    assert r.status_code == 200
-    body = r.get_json()
-    assert body['status'] == 'unavailable'
-    assert 'Anlık indirim verisi alınamadı' in body['message']
-    assert 'scraped' in body
+    """A background refresh that scrapes 0 fresh deals reaches terminal
+    status 'unavailable' with a Turkish warning — no fake data.  The POST
+    returns 202 (job started); we poll /refresh/status until it finishes."""
+    from services import refresh_jobs
+    refresh_jobs.reset_for_tests()
+    try:
+        with patch('services.refresh_jobs.scrape_all_markets', return_value={}):
+            r = client.post('/api/discounts/refresh')
+            assert r.status_code == 202
+            assert r.get_json()['status'] == 'running'
+            # Poll until the background job reaches a terminal state.
+            for _ in range(50):
+                job = client.get('/api/discounts/refresh/status').get_json()
+                if job['status'] != 'running':
+                    break
+                import time
+                time.sleep(0.1)
+        assert job['status'] == 'unavailable', job
+        assert job['total'] == 0
+        assert 'Anlık indirim verisi alınamadı' in (job.get('message') or '')
+    finally:
+        refresh_jobs.reset_for_tests()
 
 
 def test_dashboard_insights_are_turkish_with_correct_lira(client, app, user):
@@ -200,11 +213,55 @@ def test_api_discounts_safe_hours_and_unknown_market(client, app, user):
 
 
 def test_discounts_refresh_ok_status_when_deals_returned(client, app, user):
-    """When the scraper returns real deals, refresh reports status 'ok'."""
-    with patch('routes.discounts.scrape_all_markets',
-               return_value={'BIM': 10, 'A101': 2, 'SOK': 0, 'MIGROS': 0}):
-        r = client.post('/api/discounts/refresh')
-    assert r.status_code == 200
-    body = r.get_json()
-    assert body['status'] == 'ok'
-    assert body['scraped']['BIM'] == 10
+    """When the scraper returns real deals, the background refresh reaches
+    terminal status 'ok' with the per-market counts recorded."""
+    import time
+    from services import refresh_jobs
+    refresh_jobs.reset_for_tests()
+    try:
+        with patch('services.refresh_jobs.scrape_all_markets',
+                   return_value={'BIM': 10, 'A101': 2, 'SOK': 0, 'MIGROS': 0}):
+            r = client.post('/api/discounts/refresh')
+            assert r.status_code == 202
+            for _ in range(50):
+                job = client.get('/api/discounts/refresh/status').get_json()
+                if job['status'] != 'running':
+                    break
+                time.sleep(0.1)
+        assert job['status'] == 'ok', job
+        assert job['total'] == 12
+        assert job['scraped']['BIM'] == 10
+        assert job['scraped']['A101'] == 2
+        assert job['finished_at'] is not None
+    finally:
+        refresh_jobs.reset_for_tests()
+
+
+def test_discounts_refresh_concurrent_is_rejected(client, app, user):
+    """A second refresh while one is running must NOT start a duplicate job;
+    the endpoint reports the in-flight state (202 running) and the state stays
+    singular."""
+    import time
+    from services import refresh_jobs
+    refresh_jobs.reset_for_tests()
+    started = []
+    def slow_scrape():
+        started.append(time.time())
+        time.sleep(0.4)
+        return {'BIM': 1, 'A101': 0, 'SOK': 0, 'MIGROS': 0}
+    try:
+        with patch('services.refresh_jobs.scrape_all_markets', side_effect=slow_scrape):
+            r1 = client.post('/api/discounts/refresh')
+            assert r1.status_code == 202
+            # Fire a second refresh while the first is still running.
+            r2 = client.post('/api/discounts/refresh')
+            # It must report "running" and not start a second thread.
+            assert r2.get_json()['status'] == 'running'
+            # Let the (single) job finish.
+            time.sleep(0.6)
+            job = client.get('/api/discounts/refresh/status').get_json()
+            assert job['status'] == 'ok'
+        # Exactly one scrape was started despite two refresh requests.
+        assert len(started) == 1
+    finally:
+        refresh_jobs.reset_for_tests()

@@ -2,22 +2,26 @@
 offers for BİM, A101, ŞOK and Migros weekly catalogues.
 
 Endpoints:
-    GET  /discounts              → HTML list with filters (market, search)
-    GET  /api/discounts          → JSON list of recent deals
-    POST /api/discounts/refresh  → trigger an immediate scrape cycle
+    GET  /discounts                    → HTML list with filters (market, search)
+    GET  /api/discounts                → JSON list of recent deals
+    POST /api/discounts/refresh        → start a *background* scrape, returns
+                                         202 (started) or 409 (already running)
+    GET  /api/discounts/refresh/status → poll the background job state
 
-The scraper runs in a background worker (run_scheduler.py).  This module
-queries PromoDeal from the database and shows ONLY real scraped data.
-When no recent data is available the page shows an honest
-"Anlık indirim verisi alınamadı" warning — never fake/mock products.
+The manual refresh runs on a daemon thread (services.refresh_jobs) so the
+web request — and therefore the Gunicorn worker — never blocks for the
+20–60s scrape.  Clients poll the status endpoint until the job reaches a
+terminal state (ok / unavailable / error).  The periodic background scrape
+still runs in run_scheduler.py; this module queries PromoDeal from the
+database and shows ONLY real scraped data.  When no recent data is
+available the page shows an honest "Anlık indirim verisi alınamadı"
+warning — never fake/mock products.
 """
-import logging
 from flask import Blueprint, render_template, request, jsonify, session
-from services.scrapers import (get_recent_deals, scrape_all_markets,
-                               CATALOG_URLS, get_last_scraped_per_market)
+from services.scrapers import (get_recent_deals, CATALOG_URLS,
+                               get_last_scraped_per_market)
 from services.scheduler import is_running
-
-logger = logging.getLogger(__name__)
+from services import refresh_jobs
 
 discounts_bp = Blueprint('discounts', __name__)
 
@@ -104,23 +108,40 @@ def api_discounts():
 
 @discounts_bp.route('/api/discounts/refresh', methods=['POST'])
 def api_refresh():
+    """Start a *background* scrape and return immediately.
+
+    Response codes:
+        202  job started (or already running) — poll /refresh/status
+        401  not logged in
+    The 20-second+ scrape no longer happens inside this request, so a
+    Gunicorn/Render worker timeout can never kill it mid-flight.
+    """
     if not session.get('user_id'):
         return jsonify(error='authentication required'), 401
-    try:
-        results = scrape_all_markets()
-        total = sum(int(n) for n in results.values())
-        if total == 0:
-            # Honest status: nothing could be fetched — the page will show
-            # the "veri alınamadı" warning instead of fake products.
-            return jsonify(status='unavailable',
-                           message=('Anlık indirim verisi alınamadı, '
-                                    'lütfen tekrar deneyin.'),
-                           scraped=results), 200
-        return jsonify(status='ok', scraped=results), 200
-    except Exception:
-        logger.exception("Scrape failed during manual refresh")
-        return jsonify(status='error',
-                       message='Yenileme hatası; mevcut liste korunuyor.',
-                       error='scrape failed'), 500
+
+    snap = refresh_jobs.start()
+    if snap['status'] == 'running':
+        return jsonify(
+            status='running',
+            job=refresh_jobs.status(),
+            message='Yenileme arka planda başladı (20–60 sn sürebilir).',
+        ), 202
+    # A job was not started because a previous run already reached a
+    # terminal state and the client is re-polling; surface that result.
+    return jsonify(status=snap['status'], job=refresh_jobs.status()), 200
+
+
+@discounts_bp.route('/api/discounts/refresh/status', methods=['GET'])
+def api_refresh_status():
+    """Lightweight poll endpoint for the background refresh job.
+
+    Returns the current job state: {status, started_at, finished_at,
+    scraped, total, message, error, markets}.  status is one of
+    idle | running | ok | unavailable | error.
+    """
+    if not session.get('user_id'):
+        return jsonify(error='authentication required'), 401
+    return jsonify(refresh_jobs.status()), 200
+
 
 

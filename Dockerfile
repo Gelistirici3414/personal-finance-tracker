@@ -27,8 +27,12 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
         sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health').status==200 else 1)" \
         || exit 1
 
-# Run Gunicorn
+# Run Gunicorn. The manual "Yenile" refresh runs on a background thread
+# (services/refresh_jobs.py), so web requests never block for the 20–60s
+# scrape and the worker timeout will not kill it mid-flight. 90s comfortably
+# covers the slowest single blocking request (large file upload / CSV export).
 CMD ["gunicorn", "wsgi:app", \
      "--bind", "0.0.0.0:8000", \
      "--workers", "2", \
-     "--timeout", "60"]
+     "--timeout", "90", \
+     "--graceful-timeout", "30"]
